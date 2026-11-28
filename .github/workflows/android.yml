@@ -23,25 +23,25 @@ jobs:
   build-android:
     name: Build Android APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
-      # 1. Checkout repository
+      # 1. Checkout
       - name: Checkout source
         uses: actions/checkout@v4
 
-      # 2. Setup Java
+      # 2. Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Setup Android SDK
+      # 3. Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4.0.4
 
-      # 4. Install Android SDK packages
+      # 4. Android packages
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -56,56 +56,66 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-      # 5. Download Godot editor
+      # 5. Download Godot
       - name: Download Godot 4.7.2
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           GODOT_VERSION="4.7.2"
 
           mkdir -p "$RUNNER_TEMP/godot"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
 
-          curl -fL \
+          curl -fL --retry 3 \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" \
             -o "$RUNNER_TEMP/godot/godot.zip"
 
           unzip -q "$RUNNER_TEMP/godot/godot.zip" \
             -d "$RUNNER_TEMP/godot"
 
-          GODOT_BIN="$(find "$RUNNER_TEMP/godot" -maxdepth 1 -type f -name 'Godot_v*-linux.x86_64' -print -quit)"
+          GODOT_BIN="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
 
-          test -n "$GODOT_BIN"
+          if [ ! -f "$GODOT_BIN" ]; then
+            echo "Godot executable not found."
+            find "$RUNNER_TEMP/godot" -maxdepth 2 -type f
+            exit 1
+          fi
+
           chmod +x "$GODOT_BIN"
 
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
           "$GODOT_BIN" --version
 
-      # 6. Install matching export templates
+      # 6. Export templates
       - name: Install Godot export templates
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           GODOT_VERSION="4.7.2"
 
-          curl -fL \
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+
+          mkdir -p "$TEMPLATE_DIR"
+          mkdir -p "$RUNNER_TEMP/godot/templates"
+
+          curl -fL --retry 3 \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" \
             -o "$RUNNER_TEMP/godot/export_templates.tpz"
 
-          mkdir -p "$RUNNER_TEMP/godot/templates"
-
-          unzip -q "$RUNNER_TEMP/godot/export_templates.tpz" \
+          unzip -q \
+            "$RUNNER_TEMP/godot/export_templates.tpz" \
             -d "$RUNNER_TEMP/godot/templates"
 
           cp -a \
             "$RUNNER_TEMP/godot/templates/templates/." \
-            "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+            "$TEMPLATE_DIR/"
 
-      # 7. Verify project files
-      - name: Verify Godot project
+          test -d "$TEMPLATE_DIR"
+
+      # 7. Verify files
+      - name: Verify project files
         shell: bash
         run: |
           set -e
@@ -116,8 +126,8 @@ jobs:
 
           echo "Project files verified."
 
-      # 8. Import and validate project
-      - name: Import project and validate scripts
+      # 8. Import project
+      - name: Import and validate project
         shell: bash
         run: |
           set -e
@@ -128,7 +138,7 @@ jobs:
             --path . \
             --quit
 
-      # 9. Export Android APK
+      # 9. Export APK
       - name: Export Android Debug APK
         shell: bash
         run: |
@@ -142,12 +152,15 @@ jobs:
             --export-debug "Android" \
             "build/CrimeCityEnhanced-debug.apk"
 
-          test -s build/CrimeCityEnhanced-debug.apk
+          if [ ! -s build/CrimeCityEnhanced-debug.apk ]; then
+            echo "APK export failed: output file missing."
+            exit 1
+          fi
 
-          echo "APK export successful."
+          echo "APK created successfully."
 
-      # 10. Upload APK artifact
-      - name: Upload debug APK
+      # 10. Upload APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: CrimeCityEnhanced-debug-apk
