@@ -3,9 +3,13 @@ name: Android Debug APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+
   pull_request:
-    branches: [main]
+    branches:
+      - main
+
   workflow_dispatch:
 
 permissions:
@@ -17,35 +21,47 @@ concurrency:
 
 jobs:
   build-android:
+    name: Build Android APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
+      # 1. Checkout repository
       - name: Checkout source
         uses: actions/checkout@v4
 
+      # 2. Setup Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. Setup Android SDK
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4.0.4
 
+      # 4. Install Android SDK packages
       - name: Install Android SDK packages
+        shell: bash
         run: |
+          set -e
+
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.1.0" \
-            "cmdline-tools;latest" \
             "ndk;29.0.14206865" \
             "cmake;3.22.1"
 
-      - name: Download Godot 4.7.2 editor
+          yes | sdkmanager --licenses || true
+
+      # 5. Download Godot editor
+      - name: Download Godot 4.7.2
         shell: bash
         run: |
+          set -e
+
           GODOT_VERSION="4.7.2"
 
           mkdir -p "$RUNNER_TEMP/godot"
@@ -65,9 +81,14 @@ jobs:
 
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      - name: Install matching Godot export templates
+          "$GODOT_BIN" --version
+
+      # 6. Install matching export templates
+      - name: Install Godot export templates
         shell: bash
         run: |
+          set -e
+
           GODOT_VERSION="4.7.2"
 
           curl -fL \
@@ -79,23 +100,53 @@ jobs:
           unzip -q "$RUNNER_TEMP/godot/export_templates.tpz" \
             -d "$RUNNER_TEMP/godot/templates"
 
-          cp -a "$RUNNER_TEMP/godot/templates/templates/." \
+          cp -a \
+            "$RUNNER_TEMP/godot/templates/templates/." \
             "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
 
-      - name: Import project and validate scripts
+      # 7. Verify project files
+      - name: Verify Godot project
+        shell: bash
         run: |
-          "$GODOT_BIN" --headless --editor --path . --quit
+          set -e
 
-      - name: Export Android debug APK
+          test -f project.godot
+          test -f export_presets.cfg
+          test -f scenes/main.tscn
+
+          echo "Project files verified."
+
+      # 8. Import and validate project
+      - name: Import project and validate scripts
+        shell: bash
         run: |
+          set -e
+
+          "$GODOT_BIN" \
+            --headless \
+            --editor \
+            --path . \
+            --quit
+
+      # 9. Export Android APK
+      - name: Export Android Debug APK
+        shell: bash
+        run: |
+          set -e
+
           mkdir -p build
 
-          "$GODOT_BIN" --headless --path . \
+          "$GODOT_BIN" \
+            --headless \
+            --path . \
             --export-debug "Android" \
             "build/CrimeCityEnhanced-debug.apk"
 
           test -s build/CrimeCityEnhanced-debug.apk
 
+          echo "APK export successful."
+
+      # 10. Upload APK artifact
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
